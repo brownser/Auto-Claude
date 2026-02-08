@@ -111,6 +111,7 @@ from core.workspace.models import (
     ParallelMergeTask,
 )
 from merge import (
+    AI_MERGE_SYSTEM_PROMPT,
     FileTimelineTracker,
     MergeOrchestrator,
 )
@@ -1203,20 +1204,6 @@ import logging
 import os
 
 _merge_logger = logging.getLogger(__name__)
-
-# System prompt for AI file merging
-AI_MERGE_SYSTEM_PROMPT = """You are an expert code merge assistant. Your task is to perform a 3-way merge of code files.
-
-RULES:
-1. Preserve all functional changes from both versions (ours and theirs)
-2. Maintain code style consistency
-3. Resolve conflicts by understanding the semantic purpose of each change
-4. When changes are independent (different functions/sections), include both
-5. When changes overlap, combine them logically or prefer the more complete version
-6. Preserve all imports from both versions
-7. Output ONLY the merged code - no explanations, no markdown, no code fences
-
-IMPORTANT: Output the raw merged file content only. Do not wrap in code blocks."""
 
 
 def _infer_language_from_path(file_path: str) -> str:

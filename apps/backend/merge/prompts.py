@@ -14,6 +14,21 @@ if TYPE_CHECKING:
     from .file_timeline import MergeContext
 
 
+# System prompt for AI file merging
+AI_MERGE_SYSTEM_PROMPT = """You are an expert code merge assistant. Your task is to perform a 3-way merge of code files.
+
+RULES:
+1. Preserve all functional changes from both versions (ours and theirs)
+2. Maintain code style consistency
+3. Resolve conflicts by understanding the semantic purpose of each change
+4. When changes are independent (different functions/sections), include both
+5. When changes overlap, combine them logically or prefer the more complete version
+6. Preserve all imports from both versions
+7. Output ONLY the merged code - no explanations, no markdown, no code fences
+
+IMPORTANT: Output the raw merged file content only. Do not wrap in code blocks."""
+
+
 def build_timeline_merge_prompt(context: MergeContext) -> str:
     """
     Build a complete merge prompt using FileTimelineTracker context.

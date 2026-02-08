@@ -51,6 +51,7 @@ from .merge_pipeline import MergePipeline
 from .models import MergeReport, MergeStats, TaskMergeRequest
 from .orchestrator import MergeOrchestrator
 from .prompts import (
+    AI_MERGE_SYSTEM_PROMPT,
     build_simple_merge_prompt,
     build_timeline_merge_prompt,
     optimize_prompt_for_length,
@@ -114,6 +115,7 @@ __all__ = [
     "TaskFileView",
     "MergeContext",
     # Prompt Templates
+    "AI_MERGE_SYSTEM_PROMPT",
     "build_timeline_merge_prompt",
     "build_simple_merge_prompt",
     "optimize_prompt_for_length",
