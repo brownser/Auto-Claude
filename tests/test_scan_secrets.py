@@ -154,6 +154,20 @@ class TestFalsePositiveFiltering:
             "sk-real-api-key-1234567890"
         ) is False
 
+    def test_real_secret_near_example_word_not_filtered(self):
+        """Real secrets should not be filtered even if 'example' is in the comment."""
+        assert is_false_positive(
+            "api_key = 'sk-real-api-key-1234567890' # this is an example",
+            "api_key = 'sk-real-api-key-1234567890'"
+        ) is False
+
+    def test_placeholder_in_assignment_is_filtered(self):
+        """If the placeholder is part of the assignment, it should be filtered."""
+        assert is_false_positive(
+            "api_key = 'your-api-key-here'",
+            "api_key = 'your-api-key-here'"
+        ) is True
+
 
 class TestFileSkipping:
     """Tests for file skip patterns."""

@@ -299,10 +299,11 @@ def should_skip_file(file_path: str, custom_ignores: list[str]) -> bool:
 
 def is_false_positive(line: str, matched_text: str) -> bool:
     """Check if a match is likely a false positive."""
-    line_lower = line.lower()
-
+    # Check if the matched secret itself contains any false positive patterns.
+    # We check matched_text instead of the whole line to avoid masking real secrets
+    # that happen to be near words like 'example' or 'test'.
     for pattern in FALSE_POSITIVE_PATTERNS:
-        if re.search(pattern, line_lower):
+        if re.search(pattern, matched_text, re.IGNORECASE):
             return True
 
     # Check if it's just a variable name or type hint
