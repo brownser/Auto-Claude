@@ -9,10 +9,11 @@ Detects database models and schemas across different ORMs:
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
-from .base import BaseAnalyzer
+from .base import SKIP_DIRS, BaseAnalyzer
 
 
 class DatabaseDetector(BaseAnalyzer):
@@ -20,40 +21,73 @@ class DatabaseDetector(BaseAnalyzer):
 
     def __init__(self, path: Path):
         super().__init__(path)
+        self._content_cache: dict[Path, str] = {}
+
+    def _get_file_content(self, file_path: Path) -> str:
+        """Read and cache file content."""
+        if file_path not in self._content_cache:
+            try:
+                self._content_cache[file_path] = file_path.read_text()
+            except (OSError, UnicodeDecodeError):
+                self._content_cache[file_path] = ""
+        return self._content_cache[file_path]
 
     def detect_all_models(self) -> dict:
         """Detect all database models across different ORMs."""
+        # Single pass file discovery
+        files_by_ext: dict[str, list[Path]] = {
+            ".py": [],
+            ".ts": [],
+            ".js": [],
+            ".prisma": [],
+        }
+
+        for root, dirs, files in os.walk(self.path):
+            # Skip directories in SKIP_DIRS
+            dirs[:] = [
+                d
+                for d in dirs
+                if d not in SKIP_DIRS and not d.startswith(".") and not d.endswith(".egg-info")
+            ]
+
+            for file in files:
+                file_path = Path(root) / file
+                ext = file_path.suffix
+                if ext in files_by_ext:
+                    files_by_ext[ext].append(file_path)
+
+
         models = {}
 
         # Python SQLAlchemy
-        models.update(self._detect_sqlalchemy_models())
+        models.update(self._detect_sqlalchemy_models(files_by_ext[".py"]))
 
         # Python Django
-        models.update(self._detect_django_models())
+        models.update(self._detect_django_models(files_by_ext[".py"]))
 
         # Prisma schema
-        models.update(self._detect_prisma_models())
+        models.update(self._detect_prisma_models(files_by_ext[".prisma"]))
 
         # TypeORM entities
-        models.update(self._detect_typeorm_models())
+        models.update(self._detect_typeorm_models(files_by_ext[".ts"]))
 
         # Drizzle schema
-        models.update(self._detect_drizzle_models())
+        models.update(self._detect_drizzle_models(files_by_ext[".ts"]))
 
         # Mongoose models
-        models.update(self._detect_mongoose_models())
+        models.update(
+            self._detect_mongoose_models(files_by_ext[".js"], files_by_ext[".ts"])
+        )
 
         return models
 
-    def _detect_sqlalchemy_models(self) -> dict:
+    def _detect_sqlalchemy_models(self, py_files: list[Path]) -> dict:
         """Detect SQLAlchemy models."""
         models = {}
-        py_files = list(self.path.glob("**/*.py"))
 
         for file_path in py_files:
-            try:
-                content = file_path.read_text()
-            except (OSError, UnicodeDecodeError):
+            content = self._get_file_content(file_path)
+            if not content:
                 continue
 
             # Find class definitions that inherit from Base or db.Model
@@ -110,17 +144,16 @@ class DatabaseDetector(BaseAnalyzer):
 
         return models
 
-    def _detect_django_models(self) -> dict:
+    def _detect_django_models(self, py_files: list[Path]) -> dict:
         """Detect Django models."""
         models = {}
-        model_files = list(self.path.glob("**/models.py")) + list(
-            self.path.glob("**/models/*.py")
-        )
+        model_files = [
+            f for f in py_files if f.name == "models.py" or f.parent.name == "models"
+        ]
 
         for file_path in model_files:
-            try:
-                content = file_path.read_text()
-            except (OSError, UnicodeDecodeError):
+            content = self._get_file_content(file_path)
+            if not content:
                 continue
 
             # Find class definitions that inherit from models.Model
@@ -159,65 +192,63 @@ class DatabaseDetector(BaseAnalyzer):
 
         return models
 
-    def _detect_prisma_models(self) -> dict:
+    def _detect_prisma_models(self, prisma_files: list[Path]) -> dict:
         """Detect Prisma models from schema.prisma."""
         models = {}
-        schema_file = self.path / "prisma" / "schema.prisma"
+        schema_files = [f for f in prisma_files if f.name == "schema.prisma"]
 
-        if not schema_file.exists():
-            return models
+        for schema_file in schema_files:
+            content = self._get_file_content(schema_file)
+            if not content:
+                continue
 
-        try:
-            content = schema_file.read_text()
-        except (OSError, UnicodeDecodeError):
-            return models
+            # Find model definitions
+            model_pattern = r"model\s+(\w+)\s*\{([^}]+)\}"
+            matches = re.finditer(model_pattern, content, re.MULTILINE)
 
-        # Find model definitions
-        model_pattern = r"model\s+(\w+)\s*\{([^}]+)\}"
-        matches = re.finditer(model_pattern, content, re.MULTILINE)
+            for match in matches:
+                model_name = match.group(1)
+                model_body = match.group(2)
 
-        for match in matches:
-            model_name = match.group(1)
-            model_body = match.group(2)
+                fields = {}
+                # Parse fields: id Int @id @default(autoincrement())
+                field_pattern = r"(\w+)\s+(\w+)([^/\n]*)"
+                field_matches = re.finditer(field_pattern, model_body)
 
-            fields = {}
-            # Parse fields: id Int @id @default(autoincrement())
-            field_pattern = r"(\w+)\s+(\w+)([^/\n]*)"
-            field_matches = re.finditer(field_pattern, model_body)
+                for field_match in field_matches:
+                    field_name = field_match.group(1)
+                    field_type = field_match.group(2)
+                    field_attrs = field_match.group(3)
 
-            for field_match in field_matches:
-                field_name = field_match.group(1)
-                field_type = field_match.group(2)
-                field_attrs = field_match.group(3)
+                    fields[field_name] = {
+                        "type": field_type,
+                        "primary_key": "@id" in field_attrs,
+                        "unique": "@unique" in field_attrs,
+                        "nullable": "?" in field_type,
+                    }
 
-                fields[field_name] = {
-                    "type": field_type,
-                    "primary_key": "@id" in field_attrs,
-                    "unique": "@unique" in field_attrs,
-                    "nullable": "?" in field_type,
-                }
-
-            if fields:
-                models[model_name] = {
-                    "table": model_name.lower(),
-                    "fields": fields,
-                    "file": "prisma/schema.prisma",
-                    "orm": "Prisma",
-                }
+                if fields:
+                    models[model_name] = {
+                        "table": model_name.lower(),
+                        "fields": fields,
+                        "file": str(schema_file.relative_to(self.path)),
+                        "orm": "Prisma",
+                    }
 
         return models
 
-    def _detect_typeorm_models(self) -> dict:
+    def _detect_typeorm_models(self, ts_files: list[Path]) -> dict:
         """Detect TypeORM entities."""
         models = {}
-        ts_files = list(self.path.glob("**/*.entity.ts")) + list(
-            self.path.glob("**/entities/*.ts")
-        )
+        entity_files = [
+            f
+            for f in ts_files
+            if f.name.endswith(".entity.ts") or f.parent.name == "entities"
+        ]
 
-        for file_path in ts_files:
-            try:
-                content = file_path.read_text()
-            except (OSError, UnicodeDecodeError):
+        for file_path in entity_files:
+            content = self._get_file_content(file_path)
+            if not content:
                 continue
 
             # Find @Entity() class declarations
@@ -256,17 +287,14 @@ class DatabaseDetector(BaseAnalyzer):
 
         return models
 
-    def _detect_drizzle_models(self) -> dict:
+    def _detect_drizzle_models(self, ts_files: list[Path]) -> dict:
         """Detect Drizzle ORM schemas."""
         models = {}
-        schema_files = list(self.path.glob("**/schema.ts")) + list(
-            self.path.glob("**/db/schema.ts")
-        )
+        schema_files = [f for f in ts_files if f.name == "schema.ts"]
 
         for file_path in schema_files:
-            try:
-                content = file_path.read_text()
-            except (OSError, UnicodeDecodeError):
+            content = self._get_file_content(file_path)
+            if not content:
                 continue
 
             # Find table definitions: export const users = pgTable('users', {...})
@@ -286,17 +314,16 @@ class DatabaseDetector(BaseAnalyzer):
 
         return models
 
-    def _detect_mongoose_models(self) -> dict:
+    def _detect_mongoose_models(
+        self, js_files: list[Path], ts_files: list[Path]
+    ) -> dict:
         """Detect Mongoose models."""
         models = {}
-        model_files = list(self.path.glob("**/models/*.js")) + list(
-            self.path.glob("**/models/*.ts")
-        )
+        model_files = [f for f in js_files + ts_files if f.parent.name == "models"]
 
         for file_path in model_files:
-            try:
-                content = file_path.read_text()
-            except (OSError, UnicodeDecodeError):
+            content = self._get_file_content(file_path)
+            if not content:
                 continue
 
             # Find mongoose.model() or new Schema()
